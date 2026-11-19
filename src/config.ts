@@ -7,6 +7,8 @@ const EnvSchema = z.object({
   HOST: z.string().min(1).default('127.0.0.1'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   DATA_DIR: z.string().min(1).default('./data'),
+  /** Di-set otomatis oleh Vercel. Mengaktifkan mode produksi yang ketat (lihat loadConfig). */
+  VERCEL: z.string().optional(),
 
   LLM_PROVIDER: z.enum(['deepseek', 'ollama', 'openai-compatible', 'stub']).default('deepseek'),
   LLM_MODEL: z.string().min(1).optional(),
@@ -22,6 +24,18 @@ const EnvSchema = z.object({
 
   QUOTA_GLOBAL_DAILY: z.coerce.number().int().nonnegative().default(200),
   QUOTA_PER_IP_DAILY: z.coerce.number().int().nonnegative().default(3),
+  RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(5),
+
+  /** Secret hash IP. Wajib di Vercel (filesystem ephemeral); lokal boleh dibiarkan kosong. */
+  IP_HASH_SECRET: z.string().min(32).optional(),
+
+  /** Penyimpanan durable (Upstash Redis REST). Wajib di Vercel; lokal boleh kosong (pakai SQLite). */
+  UPSTASH_REDIS_REST_URL: z.url().optional(),
+  UPSTASH_REDIS_REST_TOKEN: z.string().min(1).optional(),
+
+  /** Cloudflare Turnstile. Wajib di Vercel; lokal boleh kosong (captcha dimatikan, dicatat saat start). */
+  TURNSTILE_SITE_KEY: z.string().min(1).optional(),
+  TURNSTILE_SECRET_KEY: z.string().min(1).optional(),
 });
 
 export type LlmProviderName = 'deepseek' | 'ollama' | 'openai-compatible' | 'stub';
@@ -30,6 +44,8 @@ export interface AppConfig {
   host: string;
   port: number;
   dataDir: string;
+  /** Produksi (Vercel): percayai header X-Forwarded-For dari satu proxy tepercaya. */
+  isVercel: boolean;
   llm: {
     provider: LlmProviderName;
     model: string;
@@ -40,7 +56,15 @@ export interface AppConfig {
     maxOutputTokens: number;
   };
   cv: { maxPages: number; maxChars: number; maxUploadBytes: number };
-  quota: { global: number; perIp: number };
+  quota: { global: number; perIp: number; perIpPerMinute: number };
+  /** Secret hash IP dari env. Bila kosong, secret dibuat dan disimpan di dataDir. */
+  ipHashSecret: string | undefined;
+  storage:
+    | { kind: 'sqlite' }
+    | { kind: 'redis'; url: string; token: string };
+  captcha:
+    | { provider: 'off' }
+    | { provider: 'turnstile'; siteKey: string; secretKey: string };
 }
 
 /**
@@ -57,13 +81,21 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`Konfigurasi env tidak valid: ${details}`);
   }
   const e = parsed.data;
+  const isVercel = e.VERCEL !== undefined;
 
   const llm = resolveLlm(e);
+  const storage = resolveStorage(e, isVercel);
+  const captcha = resolveCaptcha(e, isVercel);
+
+  if (isVercel && e.IP_HASH_SECRET === undefined) {
+    throw new Error('IP_HASH_SECRET wajib diisi di Vercel (min 32 karakter).');
+  }
 
   return {
     host: e.HOST,
     port: e.PORT,
     dataDir: e.DATA_DIR,
+    isVercel,
     llm: {
       ...llm,
       timeoutMs: e.LLM_TIMEOUT_MS,
@@ -74,11 +106,49 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       maxChars: e.CV_MAX_CHARS,
       maxUploadBytes: e.CV_MAX_UPLOAD_BYTES,
     },
-    quota: { global: e.QUOTA_GLOBAL_DAILY, perIp: e.QUOTA_PER_IP_DAILY },
+    quota: {
+      global: e.QUOTA_GLOBAL_DAILY,
+      perIp: e.QUOTA_PER_IP_DAILY,
+      perIpPerMinute: e.RATE_LIMIT_PER_MINUTE,
+    },
+    ipHashSecret: e.IP_HASH_SECRET,
+    storage,
+    captcha,
   };
 }
 
 type ParsedEnv = z.infer<typeof EnvSchema>;
+
+function resolveStorage(e: ParsedEnv, isVercel: boolean): AppConfig['storage'] {
+  const hasUrl = e.UPSTASH_REDIS_REST_URL !== undefined;
+  const hasToken = e.UPSTASH_REDIS_REST_TOKEN !== undefined;
+  if (hasUrl !== hasToken) {
+    throw new Error('UPSTASH_REDIS_REST_URL dan UPSTASH_REDIS_REST_TOKEN harus diisi berdua.');
+  }
+  if (hasUrl && e.UPSTASH_REDIS_REST_URL && e.UPSTASH_REDIS_REST_TOKEN) {
+    return { kind: 'redis', url: e.UPSTASH_REDIS_REST_URL, token: e.UPSTASH_REDIS_REST_TOKEN };
+  }
+  // Di Vercel, filesystem tidak persisten: kuota dan rate limit wajib di Redis, tidak boleh SQLite.
+  if (isVercel) {
+    throw new Error('UPSTASH_REDIS_REST_URL dan UPSTASH_REDIS_REST_TOKEN wajib diisi di Vercel.');
+  }
+  return { kind: 'sqlite' };
+}
+
+function resolveCaptcha(e: ParsedEnv, isVercel: boolean): AppConfig['captcha'] {
+  const hasSite = e.TURNSTILE_SITE_KEY !== undefined;
+  const hasSecret = e.TURNSTILE_SECRET_KEY !== undefined;
+  if (hasSite !== hasSecret) {
+    throw new Error('TURNSTILE_SITE_KEY dan TURNSTILE_SECRET_KEY harus diisi berdua.');
+  }
+  if (hasSite && e.TURNSTILE_SITE_KEY && e.TURNSTILE_SECRET_KEY) {
+    return { provider: 'turnstile', siteKey: e.TURNSTILE_SITE_KEY, secretKey: e.TURNSTILE_SECRET_KEY };
+  }
+  if (isVercel) {
+    throw new Error('TURNSTILE_SITE_KEY dan TURNSTILE_SECRET_KEY wajib diisi di Vercel.');
+  }
+  return { provider: 'off' };
+}
 
 function resolveLlm(e: ParsedEnv): Pick<AppConfig['llm'], 'provider' | 'model' | 'baseUrl' | 'apiKey'> {
   switch (e.LLM_PROVIDER) {

@@ -2,11 +2,11 @@ import { loadConfig } from './config.js';
 import { loadDotEnv } from './env.js';
 import { createApp } from './app.js';
 import { createLlmProvider } from './llm/factory.js';
-import { openStore } from './services/store.js';
+import { createStore } from './services/create-store.js';
 
 loadDotEnv();
 const config = loadConfig();
-const store = openStore(config.dataDir);
+const store = createStore(config);
 const llm = createLlmProvider(config);
 const app = createApp({ config, store, llm });
 
@@ -18,8 +18,7 @@ const server = app.listen(config.port, config.host, () => {
 function shutdown(signal: string): void {
   console.log(`Menerima ${signal}, menutup server.`);
   server.close(() => {
-    store.close();
-    process.exit(0);
+    void store.close().finally(() => process.exit(0));
   });
 }
 process.on('SIGINT', () => shutdown('SIGINT'));

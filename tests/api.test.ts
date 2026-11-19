@@ -7,7 +7,7 @@ import { loadConfig, type AppConfig } from '../src/config.js';
 import { LlmError, type LlmProvider } from '../src/llm/types.js';
 import { createStubProvider } from '../src/llm/stub.js';
 import { STUB_RESPONSE } from '../src/llm/stub-response.js';
-import { openStore, type Store } from '../src/services/store.js';
+import { openSqliteStore, type Store } from '../src/services/store.js';
 import { dbBytes, readFixture, tempDir } from './helpers.js';
 
 interface Harness {
@@ -28,9 +28,10 @@ async function startHarness(opts: {
     CV_MAX_UPLOAD_BYTES: '5000000',
     QUOTA_GLOBAL_DAILY: '100',
     QUOTA_PER_IP_DAILY: '10',
+    RATE_LIMIT_PER_MINUTE: '1000',
     ...opts.env,
   });
-  const store = openStore(dataDir);
+  const store = openSqliteStore(dataDir);
   const llm = opts.llm ?? createStubProvider({ fixedResponse: STUB_RESPONSE });
   const app = createApp({ config, store, llm });
   const server: Server = await new Promise((resolve) => {
@@ -44,8 +45,7 @@ async function startHarness(opts: {
     close: () =>
       new Promise<void>((resolve) => {
         server.close(() => {
-          store.close();
-          resolve();
+          void store.close().then(() => resolve());
         });
       }),
   };
@@ -169,15 +169,15 @@ describe('API: analisis CV (provider stub)', () => {
     assert.equal(dbBytes(h.config.dataDir).includes('contoh.pratama@example.com'), false);
   });
 
-  test('usage token tercatat per analisis dan dapat diringkas', () => {
-    const summary = h.store.usageSummary();
+  test('usage token tercatat per analisis dan dapat diringkas', async () => {
+    const summary = await h.store.usageSummary();
     assert.ok(summary.analysesOk >= FIXTURES.length, 'minimal jumlah CV contoh');
     assert.ok(summary.avgTokensIn > 0);
     assert.ok(summary.avgTokensOut > 0);
   });
 
-  test('event cv_uploaded tercatat server-side', () => {
-    const counts = Object.fromEntries(h.store.eventCounts().map((r) => [r.name, r.count]));
+  test('event cv_uploaded tercatat server-side', async () => {
+    const counts = Object.fromEntries((await h.store.eventCounts()).map((r) => [r.name, r.count]));
     assert.ok((counts.cv_uploaded ?? 0) >= FIXTURES.length);
   });
 
@@ -232,12 +232,12 @@ describe('API: analisis CV (provider stub)', () => {
     const analysisId = body.data.analysisId as string;
     const href = body.data.roles[0].jobLinks[1].href as string; // glints
 
-    const before = h.store.eventCounts().find((r) => r.name === 'outbound_click')?.count ?? 0;
+    const before = (await h.store.eventCounts()).find((r) => r.name === 'outbound_click')?.count ?? 0;
     const res = await fetch(`${h.baseUrl}${href}`, { redirect: 'manual' });
     assert.equal(res.status, 302);
     assert.match(res.headers.get('location') ?? '', /^https:\/\/glints\.com\//);
     assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
-    const after = h.store.eventCounts().find((r) => r.name === 'outbound_click')?.count ?? 0;
+    const after = (await h.store.eventCounts()).find((r) => r.name === 'outbound_click')?.count ?? 0;
     assert.equal(after, before + 1);
     assert.ok(analysisId);
   });
@@ -305,7 +305,7 @@ describe('API: kegagalan dan kuota', () => {
       const { status, body } = await postAnalysis(h, cvForm(bytes, 'cv.pdf'));
       assert.equal(status, 503);
       assert.equal(body.code, 'LLM_UNAVAILABLE');
-      assert.equal(h.store.usageSummary().analysesError, 1);
+      assert.equal((await h.store.usageSummary()).analysesError, 1);
     } finally {
       await h.close();
     }

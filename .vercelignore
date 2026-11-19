@@ -1,0 +1,10 @@
+# Jangan pernah meng-upload secret atau data lokal ke Vercel.
+.env
+.env.*
+!.env.example
+data/
+*.db
+*.db-*
+node_modules/
+tests/
+scripts/

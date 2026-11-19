@@ -1,17 +1,17 @@
 /**
- * Ringkasan uji pasar dari DATA_DIR/app.db: jumlah event dan rata-rata token per CV.
+ * Ringkasan uji pasar dari DATA_DIR/app.db (hanya penyimpanan lokal SQLite; di Vercel data ada di Upstash).: jumlah event dan rata-rata token per CV.
  * Estimasi biaya memakai harga per 1 juta token dari env (dicek ulang ke harga resmi).
  *   LLM_PRICE_IN_PER_MTOK, LLM_PRICE_OUT_PER_MTOK (opsional, USD)
  */
 import { loadConfig } from '../src/config.js';
 import { loadDotEnv } from '../src/env.js';
-import { openStore } from '../src/services/store.js';
+import { openSqliteStore } from '../src/services/store.js';
 
 loadDotEnv();
 const config = loadConfig();
-const store = openStore(config.dataDir);
+const store = openSqliteStore(config.dataDir);
 try {
-  const usage = store.usageSummary();
+  const usage = await store.usageSummary();
   // Nilai kosong harus dianggap belum diisi (Number('') === 0 akan menghasilkan biaya nol palsu).
   const priceIn = priceFromEnv('LLM_PRICE_IN_PER_MTOK');
   const priceOut = priceFromEnv('LLM_PRICE_OUT_PER_MTOK');
@@ -29,11 +29,11 @@ try {
   }
 
   console.log('== Event');
-  for (const row of store.eventCounts()) {
+  for (const row of await store.eventCounts()) {
     console.log(`  ${row.name.padEnd(20)} ${row.count}`);
   }
 } finally {
-  store.close();
+  await store.close();
 }
 
 function priceFromEnv(name: string): number {

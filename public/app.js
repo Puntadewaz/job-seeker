@@ -25,8 +25,10 @@
     FILE_TOO_LARGE: 'Ukuran file terlalu besar. Maksimal 2 MB.',
     PDF_TOO_MANY_PAGES: 'CV terlalu panjang. Maksimal 3 halaman.',
     CV_UNREADABLE: 'Teks CV tidak terbaca. Pastikan file bukan hasil scan gambar.',
-    CAPTCHA_REQUIRED: 'Verifikasi keamanan gagal. Silakan coba lagi.',
+    CAPTCHA_REQUIRED: 'Verifikasi keamanan gagal. Selesaikan verifikasi lalu coba lagi.',
     QUOTA_EXCEEDED: 'Kuota analisis sudah habis untuk saat ini. Silakan coba lagi nanti.',
+    RATE_LIMITED: 'Terlalu banyak permintaan dalam waktu singkat. Tunggu sebentar lalu coba lagi.',
+    SERVICE_UNAVAILABLE: 'Layanan sedang tidak tersedia. Silakan coba beberapa saat lagi.',
     LLM_UNAVAILABLE: 'Analisis belum tersedia saat ini. Silakan coba beberapa saat lagi.',
     LLM_OUTPUT_INVALID: 'Hasil analisis tidak dapat diproses. Silakan coba lagi.',
     VALIDATION_FAILED: 'Ada data yang tidak valid. Periksa kembali lalu coba lagi.',
@@ -52,6 +54,7 @@
     followupThanks: $('followup-thanks'),
     interviewGroup: $('interview-group'),
     truncatedNotice: $('cv-truncated-notice'),
+    turnstileBox: $('turnstile-box'),
   };
 
   let analysisId = null;
@@ -107,7 +110,7 @@
 
   function isFormReady() {
     const hasFile = Boolean(els.file.files && els.file.files[0]);
-    return hasFile && els.fileError.hidden && els.consent.checked;
+    return hasFile && els.fileError.hidden && els.consent.checked && captchaSatisfied();
   }
 
   function refreshSubmit() {
@@ -146,6 +149,74 @@
 
   els.consent.addEventListener('change', refreshSubmit);
 
+  // ---------- Captcha (Cloudflare Turnstile) ----------
+  // Server menentukan apakah captcha aktif lewat GET /api/config. Bila aktif tetapi gagal dimuat,
+  // formulir tetap terkunci (fail-closed); server juga menolak permintaan tanpa token valid.
+  const captcha = { required: false, ready: false, token: null, widgetId: null };
+
+  function captchaSatisfied() {
+    return !captcha.required || (captcha.ready && Boolean(captcha.token));
+  }
+
+  function renderTurnstile(siteKey) {
+    const script = document.createElement('script');
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+    script.async = true;
+    script.onload = () => {
+      captcha.widgetId = window.turnstile.render('#turnstile-widget', {
+        sitekey: siteKey,
+        callback: (token) => {
+          captcha.token = token;
+          refreshSubmit();
+        },
+        'expired-callback': () => {
+          captcha.token = null;
+          refreshSubmit();
+        },
+        'error-callback': () => {
+          captcha.token = null;
+          refreshSubmit();
+        },
+      });
+      captcha.ready = true;
+      refreshSubmit();
+    };
+    script.onerror = () => {
+      captcha.ready = false;
+      showError('Verifikasi keamanan tidak dapat dimuat. Periksa koneksi, matikan pemblokir iklan, lalu muat ulang halaman.');
+      refreshSubmit();
+    };
+    document.head.append(script);
+  }
+
+  function resetCaptcha() {
+    captcha.token = null;
+    // Token Turnstile hanya sekali pakai: setiap percobaan butuh verifikasi baru.
+    if (captcha.required && captcha.ready && captcha.widgetId !== null && window.turnstile) {
+      window.turnstile.reset(captcha.widgetId);
+    }
+  }
+
+  async function initCaptcha() {
+    try {
+      const res = await fetch('/api/config', { headers: { accept: 'application/json' } });
+      const json = await res.json();
+      const siteKey = json && json.success === true && json.data ? json.data.turnstileSiteKey : null;
+      if (siteKey) {
+        captcha.required = true;
+        els.turnstileBox.hidden = false;
+        renderTurnstile(siteKey);
+      }
+    } catch {
+      // Konfigurasi tidak terbaca: anggap captcha wajib dan kunci formulir (fail-closed).
+      captcha.required = true;
+      showError(NETWORK_ERROR);
+    }
+    refreshSubmit();
+  }
+
+  initCaptcha();
+
   // ---------- Submit ----------
 
   els.form.addEventListener('submit', async (event) => {
@@ -170,6 +241,7 @@
     const body = new FormData();
     body.append('cv', file);
     body.append('consent', 'true');
+    if (captcha.required) body.append('captchaToken', captcha.token);
 
     setBusy(true);
     els.results.hidden = true;
@@ -196,6 +268,7 @@
     } finally {
       setStatus('');
       setBusy(false);
+      resetCaptcha();
       refreshSubmit();
     }
   });

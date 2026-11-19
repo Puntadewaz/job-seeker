@@ -12,7 +12,7 @@ import type { Store } from '../services/store.js';
 export function createGoRouter(store: Store): Router {
   const router = Router();
 
-  router.get('/go/:destination', (req, res) => {
+  router.get('/go/:destination', async (req, res) => {
     const destination = String(req.params.destination ?? '');
     if (!isDestination(destination)) {
       throw new AppError(404, ERROR_CODES.NOT_FOUND, 'Tujuan tidak dikenal.');
@@ -24,8 +24,8 @@ export function createGoRouter(store: Store): Router {
     }
 
     const idParsed = AnalysisIdSchema.safeParse(req.query.analysisId);
-    if (idParsed.success && store.isSuccessfulAnalysis(idParsed.data)) {
-      store.insertEvent('outbound_click', idParsed.data, { destination, role });
+    if (idParsed.success && (await store.isSuccessfulAnalysis(idParsed.data))) {
+      await store.insertEvent('outbound_click', idParsed.data, { destination, role });
     }
 
     res.setHeader('Referrer-Policy', 'no-referrer');

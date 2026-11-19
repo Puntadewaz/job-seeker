@@ -43,8 +43,13 @@ export function createAnalysesRouter(deps: AnalysesDeps): Router {
       throw new AppError(400, ERROR_CODES.FILE_MISSING, 'Pilih file CV terlebih dahulu.');
     }
 
+    // Urutan: murah dulu. Rate limit (per IP, 1 menit) sebelum captcha agar bot tidak bisa
+    // memaksa verifikasi captcha berulang tanpa batas. Captcha sebelum CV diproses dan sebelum LLM.
+    const ip = req.ip ?? '';
+    await deps.quota.checkRateLimit(ip);
+
     const captchaToken = typeof req.body?.captchaToken === 'string' ? req.body.captchaToken : undefined;
-    if (!(await deps.captcha.verify(captchaToken, req.ip ?? ''))) {
+    if (!(await deps.captcha.verify(captchaToken))) {
       throw new AppError(403, ERROR_CODES.CAPTCHA_REQUIRED, 'Verifikasi keamanan gagal. Silakan coba lagi.');
     }
 
@@ -54,12 +59,12 @@ export function createAnalysesRouter(deps: AnalysesDeps): Router {
       { maxPages: deps.config.cv.maxPages, maxChars: deps.config.cv.maxChars },
     );
 
-    const reservation = deps.quota.reserve(req.ip ?? '');
+    const reservation = await deps.quota.reserve(ip);
 
     const analysisId = randomUUID();
     let run;
     try {
-      deps.store.insertEvent('cv_uploaded', analysisId, {
+      await deps.store.insertEvent('cv_uploaded', analysisId, {
         format: cv.format,
         pages: cv.pages,
         truncated: cv.truncated,
@@ -71,31 +76,38 @@ export function createAnalysesRouter(deps: AnalysesDeps): Router {
       });
     } catch (err) {
       // Analisis gagal: kuota dikembalikan agar kegagalan model tidak memakan jatah pengguna.
-      deps.quota.release(reservation);
-      deps.store.insertUsage({
-        analysisId,
-        provider: deps.llm.name,
-        model: deps.llm.model,
-        tokensIn: 0,
-        tokensOut: 0,
-        latencyMs: 0,
-        status: 'error',
-      });
-      deps.store.insertEvent('analysis_failed', analysisId, {
-        code: err instanceof AppError ? err.code : ERROR_CODES.INTERNAL_ERROR,
-      });
+      await deps.quota.release(reservation);
+      await recordBestEffort('usage_error', () =>
+        deps.store.insertUsage({
+          analysisId,
+          provider: deps.llm.name,
+          model: deps.llm.model,
+          tokensIn: 0,
+          tokensOut: 0,
+          latencyMs: 0,
+          status: 'error',
+        }),
+      );
+      await recordBestEffort('analysis_failed', () =>
+        deps.store.insertEvent('analysis_failed', analysisId, {
+          code: err instanceof AppError ? err.code : ERROR_CODES.INTERNAL_ERROR,
+        }),
+      );
       throw err;
     }
 
-    deps.store.insertUsage({
-      analysisId,
-      provider: deps.llm.name,
-      model: run.model,
-      tokensIn: run.tokensIn,
-      tokensOut: run.tokensOut,
-      latencyMs: run.latencyMs,
-      status: 'ok',
-    });
+    // Analisis sudah selesai dan token sudah ditagih: pencatatan gagal tidak boleh membatalkan hasil.
+    await recordBestEffort('usage_ok', () =>
+      deps.store.insertUsage({
+        analysisId,
+        provider: deps.llm.name,
+        model: run.model,
+        tokensIn: run.tokensIn,
+        tokensOut: run.tokensOut,
+        latencyMs: run.latencyMs,
+        status: 'ok',
+      }),
+    );
 
     sendSuccess(
       res,
@@ -106,6 +118,15 @@ export function createAnalysesRouter(deps: AnalysesDeps): Router {
   });
 
   return router;
+}
+
+/** Pencatatan analitik yang gagal tidak boleh menggagalkan permintaan. Hanya nama kejadian yang di-log. */
+async function recordBestEffort(what: string, fn: () => Promise<void>): Promise<void> {
+  try {
+    await fn();
+  } catch {
+    console.error(JSON.stringify({ level: 'warn', event: 'analytics_write_failed', what }));
+  }
 }
 
 /**
