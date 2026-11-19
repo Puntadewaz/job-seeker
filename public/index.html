@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Analisis CV — evaluasi, rekomendasi role, dan perkiraan gaji</title>
+  <meta name="description" content="Unggah CV untuk evaluasi jujur, rekomendasi role, saran sertifikasi, dan perkiraan gaji. CV tidak disimpan.">
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Lewati ke konten utama</a>
+
+  <header class="site-header">
+    <div class="container">
+      <p class="brand">Analisis CV</p>
+    </div>
+  </header>
+
+  <main id="main" class="container" tabindex="-1">
+    <section class="intro" aria-labelledby="page-title">
+      <h1 id="page-title">Seberapa siap CV Anda?</h1>
+      <p class="lede">Unggah CV untuk mendapat evaluasi jujur, rekomendasi role, saran sertifikasi, dan perkiraan gaji.</p>
+    </section>
+
+    <section class="card" aria-labelledby="upload-title">
+      <h2 id="upload-title" class="card-title">1. Unggah CV</h2>
+      <form id="upload-form" novalidate>
+        <div class="field">
+          <label for="cv-file" class="field-label">File CV</label>
+          <p id="cv-hint" class="hint">PDF atau DOCX, maksimal 3 halaman dan 2 MB. Teks harus bisa dipilih (bukan hasil scan).</p>
+          <input id="cv-file" name="cv" type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" aria-describedby="cv-hint cv-file-error" class="file-input">
+          <p id="cv-file-error" class="field-error" role="alert" hidden></p>
+        </div>
+
+        <div class="field consent">
+          <input id="consent" name="consent" type="checkbox" value="true" aria-describedby="consent-hint">
+          <label for="consent">Saya setuju teks CV saya dikirim ke DeepSeek (penyedia AI di luar negeri) untuk dianalisis.</label>
+          <p id="consent-hint" class="hint">Aplikasi ini tidak menyimpan CV setelah analisis selesai. Penyedia AI memproses teks CV Anda sesuai kebijakan datanya sendiri. Yang dicatat aplikasi hanya data penggunaan anonim (jumlah dan kualitas hasil).</p>
+        </div>
+
+        <div class="actions">
+          <button id="submit-btn" type="submit" class="btn btn-primary" disabled>Analisis CV</button>
+        </div>
+      </form>
+
+      <div id="status" class="status" role="status" aria-live="polite" hidden></div>
+      <div id="error" class="alert" role="alert" hidden></div>
+    </section>
+
+    <section id="results" class="results" aria-labelledby="results-title" hidden tabindex="-1">
+      <h2 id="results-title" class="section-title">Hasil analisis</h2>
+      <p id="cv-truncated-notice" class="alert alert-warn" role="status" hidden>CV Anda lebih panjang dari batas pemrosesan. Hanya bagian awal yang dianalisis, jadi sebagian pengalaman mungkin tidak ikut dinilai.</p>
+
+      <article class="card" id="card-evaluation" aria-labelledby="t-evaluation">
+        <header class="card-head">
+          <h3 id="t-evaluation" class="card-title">Evaluasi CV</h3>
+          <span id="verdict" class="badge"></span>
+        </header>
+        <p id="evaluation-summary" class="body"></p>
+        <div class="two-col">
+          <div>
+            <h4 class="list-title">Kekuatan</h4>
+            <ul id="strengths" class="list"></ul>
+          </div>
+          <div>
+            <h4 class="list-title">Kekurangan</h4>
+            <ul id="weaknesses" class="list"></ul>
+          </div>
+        </div>
+        <div class="rating" data-section="evaluation"></div>
+      </article>
+
+      <article class="card" id="card-roles" aria-labelledby="t-roles">
+        <h3 id="t-roles" class="card-title">Rekomendasi role</h3>
+        <div id="roles" class="stack"></div>
+        <div class="rating" data-section="roles"></div>
+      </article>
+
+      <article class="card" id="card-certification" aria-labelledby="t-certification">
+        <h3 id="t-certification" class="card-title">Perlu sertifikasi?</h3>
+        <p id="certification-answer" class="body"></p>
+        <ul id="certification-suggestions" class="list"></ul>
+        <div class="rating" data-section="certification"></div>
+      </article>
+
+      <article class="card" id="card-salary-growth" aria-labelledby="t-salary-growth">
+        <h3 id="t-salary-growth" class="card-title">Cara naik gaji</h3>
+        <ul id="salary-tips" class="list"></ul>
+        <div class="rating" data-section="salary_growth"></div>
+      </article>
+
+      <article class="card" id="card-salary" aria-labelledby="t-salary">
+        <header class="card-head">
+          <h3 id="t-salary" class="card-title">Estimasi gaji</h3>
+          <span class="badge badge-muted">Perkiraan kasar</span>
+        </header>
+        <p id="salary-range" class="salary-range"></p>
+        <p id="salary-basis" class="hint"></p>
+        <div class="rating" data-section="salary_estimate"></div>
+      </article>
+
+      <article class="card" id="card-followup" aria-labelledby="t-followup">
+        <h3 id="t-followup" class="card-title">Pertanyaan singkat (opsional)</h3>
+        <p class="hint">Bantu kami tahu apakah analisis ini berguna. Jawaban tidak wajib.</p>
+        <form id="followup-form" novalidate>
+          <fieldset class="fieldset">
+            <legend>Sudah melamar pekerjaan?</legend>
+            <label class="choice"><input type="radio" name="applied" value="yes"> Ya</label>
+            <label class="choice"><input type="radio" name="applied" value="no"> Belum</label>
+          </fieldset>
+          <fieldset class="fieldset" id="interview-group" disabled>
+            <legend>Sudah dipanggil interview?</legend>
+            <label class="choice"><input type="radio" name="interviewed" value="yes"> Ya</label>
+            <label class="choice"><input type="radio" name="interviewed" value="no"> Belum</label>
+          </fieldset>
+          <div class="actions">
+            <button type="submit" class="btn btn-secondary" disabled>Kirim</button>
+          </div>
+        </form>
+        <p id="followup-thanks" class="body" role="status" tabindex="-1" hidden>Terima kasih, jawaban Anda tercatat.</p>
+      </article>
+
+      <div class="actions center">
+        <button id="reset-btn" type="button" class="btn btn-ghost">Analisis CV lain</button>
+      </div>
+    </section>
+
+    <p class="disclaimer">Hasil dibuat oleh AI sebagai bahan pertimbangan, bukan jaminan. Gaji adalah perkiraan kasar. Verifikasi sendiri sebelum mengambil keputusan.</p>
+  </main>
+</body>
+</html>
